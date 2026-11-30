@@ -1,0 +1,736 @@
+/* LottoToy — 모바일 우선 한 화면 구성 */
+
+:root {
+  --bg: #0b0d1c;
+  --surface: rgba(255, 255, 255, 0.055);
+  --surface-strong: rgba(255, 255, 255, 0.09);
+  --line: rgba(255, 255, 255, 0.1);
+  --text: #f4f5fb;
+  --muted: #a3a9ca;
+  --accent: #ffd257;
+  --accent-deep: #ff9a3c;
+  --ok: #62e2a8;
+  --warn: #ffb469;
+
+  /* 번호대 색 */
+  --b1: #fbc400;
+  --b10: #69c8f2;
+  --b20: #ff7b7b;
+  --b30: #b7bfcc;
+  --b40: #b0d840;
+
+  --ink: #14162b;
+  --radius: 20px;
+  --roll-ms: 720ms;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background:
+    radial-gradient(90% 55% at 12% -8%, rgba(105, 200, 242, 0.2), transparent 62%),
+    radial-gradient(80% 50% at 100% 0%, rgba(255, 154, 60, 0.16), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+  color: var(--text);
+  font-family:
+    "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR",
+    system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+h1,
+h2,
+p,
+ol,
+ul,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+ol,
+ul {
+  list-style: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  background: none;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 460px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: env(safe-area-inset-top) 16px 0;
+}
+
+/* ── 머리 ─────────────────────────────────────────────── */
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 0 6px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand h1 {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.brand-mark {
+  display: flex;
+}
+
+.brand-mark i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--b1);
+  box-shadow: inset 0 -2px 3px rgba(0, 0, 0, 0.25);
+}
+
+.brand-mark i + i {
+  margin-left: -4px;
+}
+
+.brand-mark i:nth-child(2) {
+  background: var(--b10);
+}
+
+.brand-mark i:nth-child(3) {
+  background: var(--b20);
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.icon-btn.spinning svg {
+  animation: spin 0.9s linear infinite;
+}
+
+.hero {
+  padding: 8px 2px 16px;
+}
+
+.hero-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.hero-target strong {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  background: linear-gradient(120deg, #fff 30%, var(--accent));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero-target span {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hero-basis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-strong);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chip::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.chip[data-state="loading"] {
+  color: var(--muted);
+}
+
+.chip[data-state="loading"]::before {
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.chip[data-state="ok"] {
+  color: var(--ok);
+}
+
+.chip[data-state="warn"] {
+  color: var(--warn);
+}
+
+/* ── 카드 ─────────────────────────────────────────────── */
+
+main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card,
+.fold {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.card {
+  padding: 14px 12px 12px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 10px;
+}
+
+.card-head h2 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.ghost-btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ghost-btn:disabled {
+  opacity: 0.4;
+}
+
+/* ── 뽑은 번호 5줄 ─────────────────────────────────────── */
+
+.games {
+  display: grid;
+  gap: 7px;
+}
+
+.game {
+  display: grid;
+  grid-template-columns: 20px repeat(6, minmax(0, 1fr));
+  align-items: center;
+  justify-items: center;
+  gap: clamp(4px, 1.8vw, 9px);
+  padding: 7px 10px 7px 8px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.26), rgba(0, 0, 0, 0.14));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  overflow: hidden; /* 공이 줄 밖에서 굴러 들어오는 것처럼 보이게 */
+}
+
+.game-label {
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.ball {
+  --c: var(--b1);
+  display: grid;
+  place-items: center;
+  width: 100%;
+  max-width: 46px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--c);
+  background:
+    radial-gradient(circle at 31% 25%, rgba(255, 255, 255, 0.95) 0 6%, rgba(255, 255, 255, 0.3) 15%, transparent 36%),
+    radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--c) 86%, white), var(--c) 55%, color-mix(in srgb, var(--c) 66%, black));
+  box-shadow:
+    inset 0 -3px 5px rgba(0, 0, 0, 0.22),
+    0 2px 4px rgba(0, 0, 0, 0.4);
+  color: var(--ink);
+  font-size: clamp(15px, 4.7vw, 19px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.b1 {
+  --c: var(--b1);
+}
+
+.b10 {
+  --c: var(--b10);
+}
+
+.b20 {
+  --c: var(--b20);
+}
+
+.b30 {
+  --c: var(--b30);
+}
+
+.b40 {
+  --c: var(--b40);
+}
+
+.ball-empty {
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.1);
+}
+
+/* 댕구르르: 오른쪽 밖에서 굴러 들어와 제자리에서 살짝 되튄다 */
+.ball.roll {
+  animation: roll-in var(--roll-ms) cubic-bezier(0.22, 0.8, 0.3, 1) var(--delay, 0ms) both;
+}
+
+@keyframes roll-in {
+  0% {
+    transform: translateX(840%) rotate(960deg);
+  }
+  74% {
+    transform: translateX(-9%) rotate(-10deg);
+  }
+  88% {
+    transform: translateX(3%) rotate(4deg);
+  }
+  100% {
+    transform: translateX(0) rotate(0);
+  }
+}
+
+.run-meta {
+  padding: 10px 4px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.run-meta.stale {
+  color: var(--warn);
+}
+
+/* ── 접는 칸 ───────────────────────────────────────────── */
+
+.fold summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 16px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.fold summary small {
+  flex: 1;
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.fold:not([open]) summary small {
+  display: none;
+}
+
+.fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg) translate(-2px, -2px);
+  transition: transform 0.18s;
+}
+
+.fold[open] summary::after {
+  transform: rotate(-135deg) translate(-2px, -2px);
+}
+
+.fold > :not(summary) {
+  padding: 2px 16px 16px;
+}
+
+.mini {
+  display: inline-grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: var(--c);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+.recent {
+  display: grid;
+  gap: 8px;
+}
+
+.recent li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.recent-round {
+  width: 66px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.recent-round small {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.recent-balls {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.recent-plus {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* 보너스 번호는 규칙에 쓰지 않으므로 테두리만 그린다 */
+.mini.bonus {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--c);
+  color: var(--text);
+}
+
+.weights {
+  display: grid;
+  gap: 10px;
+}
+
+.weight-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.weight {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.weight-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weight-input input {
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 16px; /* iOS 확대 방지 */
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.weight-input i {
+  color: var(--muted);
+  font-style: normal;
+  font-weight: 500;
+}
+
+.weights-hint {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.weights-hint:empty {
+  display: none;
+}
+
+.weights-hint.warn {
+  color: var(--warn);
+}
+
+.weights .ghost-btn {
+  justify-self: start;
+}
+
+/* ── 저장한 번호 ───────────────────────────────────────── */
+
+.saved {
+  display: grid;
+  gap: 10px;
+}
+
+.saved:empty {
+  display: none;
+}
+
+.saved-box {
+  padding: 12px 14px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.saved-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+}
+
+.saved-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.saved-head small {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.minus-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.saved-games {
+  display: grid;
+  gap: 7px;
+}
+
+.saved-games li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.saved-games .game-label {
+  width: 18px;
+}
+
+.disclaimer,
+.noscript {
+  padding: 6px 4px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ── 뽑기 버튼 ─────────────────────────────────────────── */
+
+.action {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0 -16px;
+  padding: 18px 16px calc(14px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--bg) 64%, rgba(11, 13, 28, 0));
+}
+
+.draw-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 58px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #ffe07a, var(--accent-deep));
+  box-shadow:
+    0 10px 26px rgba(255, 154, 60, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  color: #241601;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  transition:
+    transform 0.12s,
+    filter 0.2s;
+}
+
+.draw-btn:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.draw-btn:disabled {
+  filter: saturate(0.55) brightness(0.8);
+}
+
+.draw-ball {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.95) 0 14%, transparent 36%),
+    #241601;
+}
+
+.draw-btn.rolling .draw-ball {
+  animation: spin 0.5s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (min-width: 520px) {
+  .app {
+    padding-top: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

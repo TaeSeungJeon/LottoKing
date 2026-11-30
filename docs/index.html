@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://www.dhlottery.co.kr; manifest-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#0b0d1c" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="🍀올럭 도적이 만든 1등 제조기🍀" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="LottoToy" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>LottoToy</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <link rel="stylesheet" href="css/style.css" />
+    <script type="module" src="js/app.js"></script>
+  </head>
+  <body>
+    <div class="app">
+      <header class="top">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <h1>LottoToy</h1>
+        </div>
+        <button id="refreshBtn" class="icon-btn" type="button" aria-label="새 회차 확인" title="새 회차 확인">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path
+              d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+      </header>
+
+      <section class="hero" aria-live="polite">
+        <p class="hero-target">
+          <strong id="targetRound">로또 번호 뽑기</strong>
+          <span id="targetDate"></span>
+        </p>
+        <p class="hero-basis">
+          <span id="basisText">회차를 불러오는 중이에요</span>
+          <span id="syncChip" class="chip" data-state="loading">확인 중</span>
+        </p>
+      </section>
+
+      <main>
+        <section class="card" aria-labelledby="gamesTitle">
+          <div class="card-head">
+            <h2 id="gamesTitle">이번에 뽑은 번호</h2>
+            <button id="saveBtn" class="ghost-btn" type="button" disabled>저장</button>
+          </div>
+          <ol id="games" class="games"></ol>
+          <p id="runMeta" class="run-meta"></p>
+        </section>
+
+        <details class="fold">
+          <summary><span id="recentTitle">최근 당첨번호</span><small>테두리만 있는 공은 보너스</small></summary>
+          <ol id="recent" class="recent"></ol>
+        </details>
+
+        <details class="fold">
+          <summary>확률 설정</summary>
+          <form id="weightsForm" class="weights" novalidate>
+            <div class="weight-grid">
+              <label class="weight">
+                <span>근접</span>
+                <span class="weight-input"><input name="near" type="number" inputmode="numeric" min="0" max="100" step="1" /><i>%</i></span>
+              </label>
+              <label class="weight">
+                <span>처음</span>
+                <span class="weight-input"><input name="fresh" type="number" inputmode="numeric" min="0" max="100" step="1" /><i>%</i></span>
+              </label>
+              <label class="weight">
+                <span>동일</span>
+                <span class="weight-input"><input name="same" type="number" inputmode="numeric" min="0" max="100" step="1" /><i>%</i></span>
+              </label>
+            </div>
+            <p id="weightsHint" class="weights-hint" aria-live="polite"></p>
+            <button id="weightsReset" class="ghost-btn" type="button">기본값으로</button>
+          </form>
+        </details>
+
+        <section id="saved" class="saved" aria-label="저장한 번호"></section>
+
+        <p class="disclaimer">재미로 만든 장난감이에요. 당첨 확률을 높여 주지 않습니다.</p>
+      </main>
+
+      <div class="action">
+        <button id="drawBtn" class="draw-btn" type="button" disabled>
+          <span class="draw-ball" aria-hidden="true"></span>
+          <span id="drawLabel">번호 뽑기</span>
+        </button>
+      </div>
+    </div>
+
+    <p id="announcer" class="sr-only" aria-live="polite"></p>
+    <noscript><p class="noscript">자바스크립트를 켜야 번호를 뽑을 수 있어요.</p></noscript>
+  </body>
+</html>

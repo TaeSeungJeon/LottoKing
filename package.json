@@ -1,0 +1,15 @@
+{
+  "name": "lottotoy",
+  "version": "1.0.0",
+  "description": "🍀올럭 도적이 만든 1등 제조기🍀",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "serve": "node scripts/serve.mjs",
+    "update-draws": "node scripts/update-draws.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

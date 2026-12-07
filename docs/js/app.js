@@ -995,7 +995,16 @@ function saveScannedTicket() {
   ui.announcer.textContent = `구매한 ${item.targetRound}회 로또 ${item.games.length}줄을 저장했어요.`;
 }
 
-/** 사진에서 QR 을 읽는다. */
+/**
+ * 사진 읽기가 실패했을 때 꺼 둔 카메라를 다시 켠다. 방금 띄운 안내 문구는 그대로 둔다.
+ * (startCamera 는 안내 문구를 처음 것으로 되돌려서 여기선 쓰지 않는다)
+ */
+function resumeCamera() {
+  if (!isScannerOpen() || ui.scanCamera.hidden) return;
+  scanner.start(takeQrText).catch((error) => console.warn("카메라 다시 켜기 실패:", error));
+}
+
+/** 사진에서 QR 을 읽는다. 못 읽으면 카메라를 다시 켜서 바로 비춰 볼 수 있게 한다. */
 async function readPhoto() {
   const file = ui.scanPhoto.files?.[0];
   ui.scanPhoto.value = "";
@@ -1007,12 +1016,15 @@ async function readPhoto() {
     if (!isScannerOpen()) return;
     if (text === null) {
       setScanMessage("사진에서 QR 을 찾지 못했어요. QR 이 크고 또렷하게 나오게 다시 찍어 주세요.", true);
+      resumeCamera();
       return;
     }
-    if (!takeQrText(text)) return;
+    if (!takeQrText(text)) resumeCamera();
   } catch (error) {
     console.warn("사진 읽기 실패:", error);
-    if (isScannerOpen()) setScanMessage("사진을 읽지 못했어요. 다른 사진으로 해 주세요.", true);
+    if (!isScannerOpen()) return;
+    setScanMessage("사진을 읽지 못했어요. 다른 사진으로 해 주세요.", true);
+    resumeCamera();
   }
 }
 

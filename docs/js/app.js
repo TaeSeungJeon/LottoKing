@@ -424,7 +424,7 @@ function plainLine(numbers, index) {
 function boxLine(kind, item, index, reveal = false) {
   const numbers = item.games[index];
   const letter = GAME_LABELS[index];
-  const draw = item.checked.includes(index) ? checkedDraw(item.targetRound) : null;
+  const draw = shownDraw(item, index);
 
   if (!draw) {
     const row = plainLine(numbers, index);
@@ -518,6 +518,15 @@ const checkedDraw = (round) => state.results.find((draw) => draw.round === round
  * @param {number} round
  */
 const knownDraw = (round) => checkedDraw(round) ?? state.recent.find((draw) => draw.round === round && draw.prizes) ?? null;
+
+/**
+ * 결과 모양으로 보여 줄 줄이면 그 회차 결과, 아니면 null.
+ * checked 에 줄 번호가 있어도 그 회차 결과가 저장돼 있지 않으면(다른 탭이 지웠거나 저장이 반만 됐을 때) null 이다.
+ * 이때 줄은 다시 "결과 확인" 버튼으로 나오고, 누르면 결과를 다시 받아 온다.
+ * @param {Box} item
+ * @param {number} index
+ */
+const shownDraw = (item, index) => (item.checked.includes(index) ? checkedDraw(item.targetRound) : null);
 
 /**
  * 저장돼 있던 묶음 목록을 검사한다. 이상한 묶음과 겹치는 묶음은 버린다.
@@ -798,7 +807,7 @@ function takeNewerDraws(draws) {
  */
 async function openResult(kind, createdAt, index) {
   const item = findBox(kind, createdAt);
-  if (!item || item.checked.includes(index)) return;
+  if (!item || shownDraw(item, index)) return;
   const round = item.targetRound;
 
   let draw = knownDraw(round);
@@ -840,7 +849,7 @@ async function openResult(kind, createdAt, index) {
 function showResult(kind, createdAt, index, draw) {
   // 받아 오는 동안 묶음을 뺐거나 이미 열었을 수 있다.
   const item = findBox(kind, createdAt);
-  if (!item || item.checked.includes(index)) return;
+  if (!item || shownDraw(item, index)) return;
   item.checked = parseChecked([...item.checked, index], item.games.length);
   state.results = mergeDraws(state.results, [draw]);
   storeBoxes(kind);

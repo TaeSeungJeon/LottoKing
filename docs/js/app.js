@@ -32,7 +32,7 @@ import {
   sanitizeWeights,
 } from "./rules.js";
 import { createScanner, readQrFromPhoto } from "./scanner.js";
-import { readJson, writeJson } from "./storage.js";
+import { readJson, storageName, writeJson } from "./storage.js";
 import { MAX_TICKET_GAMES, parseTicketQr } from "./ticket.js";
 
 /**
@@ -1051,6 +1051,19 @@ function bindEvents() {
     fillWeightsForm();
   });
 
+  // 다른 탭(같은 주소로 연 다른 창)에서 저장하거나 빼면 이 탭의 목록도 그 값으로 맞춘다.
+  // 안 맞추면 이 탭은 열 때 읽은 옛 목록을 들고 있다가, 다음에 저장할 때 그걸로 통째로 덮어써서
+  // 다른 탭에서 저장한 번호나 구매한 로또가 사라진다.
+  const boxKeys = [STORE.saved, STORE.tickets, STORE.results].map(storageName);
+  window.addEventListener("storage", (event) => {
+    // key 가 null 이면 저장소를 통째로 비운 것
+    if (event.key !== null && !boxKeys.includes(event.key)) return;
+    loadBoxes();
+    renderBoxes("ticket");
+    renderBoxes("saved");
+    renderSaveButton();
+  });
+
   document.addEventListener("visibilitychange", () => {
     // 다른 앱으로 넘어가면 카메라를 끄고, 돌아오면 다시 켠다.
     if (isScannerOpen() && !ui.scanCamera.hidden) {
@@ -1062,12 +1075,17 @@ function bindEvents() {
   });
 }
 
-async function init() {
-  state.weights = sanitizeWeights(readJson(STORE.weights)) ?? { ...DEFAULT_WEIGHTS };
-  state.run = parseRun(readJson(STORE.run));
+/** 저장한 번호, 구매한 로또, 확인해 둔 회차 결과를 저장소에서 다시 읽는다. */
+function loadBoxes() {
   state.saved = parseSaved(readJson(STORE.saved));
   state.tickets = parseTickets(readJson(STORE.tickets));
   state.results = mergeDraws(readJson(STORE.results)).filter((draw) => draw.prizes);
+}
+
+async function init() {
+  state.weights = sanitizeWeights(readJson(STORE.weights)) ?? { ...DEFAULT_WEIGHTS };
+  state.run = parseRun(readJson(STORE.run));
+  loadBoxes();
   pruneResults();
 
   bindEvents();

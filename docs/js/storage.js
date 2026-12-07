@@ -9,12 +9,18 @@
 const PREFIX = "lottotoy:";
 
 /**
+ * 실제 localStorage 에 들어가는 이름. 다른 탭이 바꾼 걸 알려 주는 storage 이벤트의 key 와 비교할 때 쓴다.
+ * @param {string} key
+ */
+export const storageName = (key) => PREFIX + key;
+
+/**
  * @param {string} key
  * @returns {unknown} 없거나 읽지 못하면 null
  */
 export function readJson(key) {
   try {
-    const text = globalThis.localStorage.getItem(PREFIX + key);
+    const text = globalThis.localStorage.getItem(storageName(key));
     return text === null ? null : JSON.parse(text);
   } catch {
     return null;
@@ -28,7 +34,7 @@ export function readJson(key) {
  */
 export function writeJson(key, value) {
   try {
-    globalThis.localStorage.setItem(PREFIX + key, JSON.stringify(value));
+    globalThis.localStorage.setItem(storageName(key), JSON.stringify(value));
     return true;
   } catch {
     return false;

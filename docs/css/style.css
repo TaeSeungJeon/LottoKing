@@ -177,6 +177,15 @@ button:disabled {
   animation: spin 0.9s linear infinite;
 }
 
+.top-actions {
+  display: flex;
+  gap: 8px;
+}
+
+#qrBtn {
+  color: var(--accent);
+}
+
 .hero {
   padding: 8px 2px 16px;
 }
@@ -790,6 +799,157 @@ main {
     opacity: 0;
     transform: translateY(4px) scale(0.92);
   }
+}
+
+/* 구매한 로또는 테두리를 금색으로 */
+.ticket-box {
+  border-color: rgba(255, 210, 87, 0.28);
+  background: linear-gradient(180deg, rgba(255, 210, 87, 0.06), var(--surface) 70%);
+}
+
+/* ── 구매한 로또 QR 스캔 ───────────────────────────────── */
+
+body.modal-open {
+  overflow: hidden;
+}
+
+.scanner {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  overflow-y: auto;
+  padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
+  background: var(--bg);
+}
+
+.scanner-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 460px;
+  padding: 14px 0 24px;
+}
+
+.scanner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.scanner-head h2 {
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.scan-camera,
+.scan-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.scan-view {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: #000;
+}
+
+.scan-view video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 가운데 네모: 모서리만 그린다 */
+.scan-frame {
+  --corner: 34px;
+  position: absolute;
+  inset: 14%;
+  border-radius: 14px;
+  background:
+    linear-gradient(var(--accent), var(--accent)) top left / var(--corner) 4px,
+    linear-gradient(var(--accent), var(--accent)) top left / 4px var(--corner),
+    linear-gradient(var(--accent), var(--accent)) top right / var(--corner) 4px,
+    linear-gradient(var(--accent), var(--accent)) top right / 4px var(--corner),
+    linear-gradient(var(--accent), var(--accent)) bottom left / var(--corner) 4px,
+    linear-gradient(var(--accent), var(--accent)) bottom left / 4px var(--corner),
+    linear-gradient(var(--accent), var(--accent)) bottom right / var(--corner) 4px,
+    linear-gradient(var(--accent), var(--accent)) bottom right / 4px var(--corner);
+  background-repeat: no-repeat;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35);
+}
+
+.scan-msg {
+  min-height: 1.5em;
+  color: var(--muted);
+  font-size: 13.5px;
+  text-align: center;
+}
+
+.scan-msg.warn {
+  color: var(--warn);
+}
+
+.scan-photo {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  cursor: pointer;
+}
+
+.scan-photo:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.scan-confirm {
+  padding: 16px 14px;
+  background: var(--surface);
+  border: 1px solid rgba(255, 210, 87, 0.28);
+  border-radius: var(--radius);
+}
+
+.scan-confirm h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.scan-sub {
+  margin-top: -8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.scan-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.scan-actions .ghost-btn {
+  min-height: 48px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+
+.primary-btn {
+  flex: 1;
+  min-height: 48px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #ffe07a, var(--accent-deep));
+  color: #241601;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.primary-btn:disabled {
+  filter: saturate(0.4) brightness(0.7);
 }
 
 .disclaimer,

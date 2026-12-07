@@ -1,6 +1,7 @@
 /**
  * LottoKing 화면.
- * 규칙 계산은 rules.js, 회차 데이터는 draws.js, 등수 계산은 result.js 가 맡고 여기서는 화면과 저장만 다룬다.
+ * 규칙 계산은 rules.js, 회차 데이터는 draws.js, 등수 계산은 result.js, 용지 QR 해석은 ticket.js,
+ * 카메라 QR 읽기는 scanner.js 가 맡고 여기서는 화면과 저장만 다룬다.
  * 밖에서 온 값은 글자(textContent)로만 화면에 넣는다.
  */
 
@@ -30,7 +31,9 @@ import {
   pickGames,
   sanitizeWeights,
 } from "./rules.js";
+import { createScanner, readQrFromPhoto } from "./scanner.js";
 import { readJson, writeJson } from "./storage.js";
+import { MAX_TICKET_GAMES, parseTicketQr } from "./ticket.js";
 
 /**
  * @typedef {import("./draws.js").Draw} Draw
@@ -39,13 +42,26 @@ import { readJson, writeJson } from "./storage.js";
  * @typedef {import("./result.js").LineResult} LineResult
  * @typedef {{ targetRound: number, createdAt: number, games: number[][] }} Run
  *   한 번 뽑은 결과. targetRound: 몇 회 추첨용인지, games: 5줄 × 번호 6개(오름차순)
- * @typedef {Run & { checked: number[] }} SavedRun
- *   저장한 묶음. checked: 결과를 확인한 줄 번호(0~4)
+ * @typedef {Run & { checked: number[] }} Box
+ *   저장한 묶음 또는 구매한 로또 한 장. checked: 결과를 확인한 줄 번호(0~4)
+ * @typedef {Box & { serial: string | null }} TicketBox
+ *   구매한 로또 한 장 (1~5줄). serial: 용지 일련번호 (같은 용지를 두 번 넣지 않게)
+ * @typedef {"saved" | "ticket"} BoxKind saved: 뽑아서 저장한 번호, ticket: QR 로 넣은 구매한 로또
+ * @typedef {import("./ticket.js").Ticket} Ticket
  */
 
-const STORE = { draws: "draws:v1", weights: "weights:v1", run: "run:v2", saved: "saved:v1", results: "results:v1" };
+const STORE = {
+  draws: "draws:v1",
+  weights: "weights:v1",
+  run: "run:v2",
+  saved: "saved:v1",
+  results: "results:v1",
+  tickets: "tickets:v1",
+};
 /** 저장해 둘 수 있는 묶음(5줄) 수 */
 const MAX_SAVED = 30;
+/** 넣어 둘 수 있는 구매한 로또 수 */
+const MAX_TICKETS = 60;
 /** @type {Record<Kind, string>} 확률 설정에 보이는 이름 */
 const KIND_LABEL = { near: "근접", fresh: "처음", same: "동일" };
 const GAME_LABELS = "ABCDE";
@@ -82,6 +98,21 @@ const ui = {
   runMeta: byId("runMeta"),
   saveBtn: /** @type {HTMLButtonElement} */ (byId("saveBtn")),
   saved: byId("saved"),
+  tickets: byId("tickets"),
+  qrBtn: /** @type {HTMLButtonElement} */ (byId("qrBtn")),
+  scanner: byId("scanner"),
+  scanClose: /** @type {HTMLButtonElement} */ (byId("scanClose")),
+  scanCamera: byId("scanCamera"),
+  scanVideo: /** @type {HTMLVideoElement} */ (byId("scanVideo")),
+  scanMsg: byId("scanMsg"),
+  scanPhoto: /** @type {HTMLInputElement} */ (byId("scanPhoto")),
+  scanConfirm: byId("scanConfirm"),
+  confirmTitle: byId("confirmTitle"),
+  confirmSub: byId("confirmSub"),
+  confirmLines: byId("confirmLines"),
+  confirmNote: byId("confirmNote"),
+  confirmRetry: /** @type {HTMLButtonElement} */ (byId("confirmRetry")),
+  confirmSave: /** @type {HTMLButtonElement} */ (byId("confirmSave")),
   recentTitle: byId("recentTitle"),
   recent: byId("recent"),
   weightsForm: /** @type {HTMLFormElement} */ (byId("weightsForm")),
@@ -103,8 +134,12 @@ const state = {
   weights: { ...DEFAULT_WEIGHTS },
   /** @type {Run | null} 지금 화면에 있는 5줄 */
   run: null,
-  /** @type {SavedRun[]} 저장해 둔 묶음들 (최근에 저장한 것이 앞) */
+  /** @type {Box[]} 저장해 둔 묶음들 (최근에 저장한 것이 앞) */
   saved: [],
+  /** @type {TicketBox[]} QR 로 넣은 구매한 로또 (최근에 넣은 것이 앞) */
+  tickets: [],
+  /** @type {Ticket | null} QR 스캔 화면에서 저장을 기다리는 용지 */
+  scanned: null,
   /** @type {Draw[]} 저장한 줄의 결과를 확인한 회차 (당첨금 포함). 최근 회차 목록에서 밀려나도 남겨 둔다 */
   results: [],
   /** @type {Map<number, Promise<Draw | null>>} 지금 동행복권에서 받아 오는 회차 */
@@ -160,6 +195,15 @@ function formatDrawDay(round) {
   return `${date.getUTCMonth() + 1}월 ${date.getUTCDate()}일(${WEEKDAYS[date.getUTCDay()]})`;
 }
 
+/**
+ * @param {number} round
+ * @returns {string} 예: 12.12(토)
+ */
+function formatShortDay(round) {
+  const date = parseIsoDate(drawDateOf(round));
+  return `${date.getUTCMonth() + 1}.${date.getUTCDate()}(${WEEKDAYS[date.getUTCDay()]})`;
+}
+
 /** @param {number} won */
 const formatWon = (won) => `${won.toLocaleString("ko-KR")}원`;
 
@@ -186,15 +230,21 @@ function parseRun(value) {
   if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) return null;
   if (!Array.isArray(games) || games.length !== GAMES_PER_RUN) return null;
 
-  /** @type {number[][]} */
-  const cleanGames = [];
-  for (const game of games) {
-    if (!Array.isArray(game) || game.length !== NUMBERS_PER_GAME) return null;
-    if (!game.every(isLottoNumber)) return null;
-    if (game.some((n, i) => i > 0 && game[i - 1] >= n)) return null; // 오름차순 + 중복 없음
-    cleanGames.push([...game]);
-  }
-  return { targetRound, createdAt, games: cleanGames };
+  const cleanGames = games.map(parseGame);
+  if (cleanGames.some((game) => game === null)) return null;
+  return { targetRound, createdAt, games: /** @type {number[][]} */ (cleanGames) };
+}
+
+/**
+ * 한 줄(번호 6개, 오름차순, 겹침 없음)을 검사해 복사본을 돌려준다.
+ * @param {unknown} game
+ * @returns {number[] | null}
+ */
+function parseGame(game) {
+  if (!Array.isArray(game) || game.length !== NUMBERS_PER_GAME) return null;
+  if (!game.every(isLottoNumber)) return null;
+  if (game.some((n, i) => i > 0 && game[i - 1] >= n)) return null;
+  return [...game];
 }
 
 // ── 그리기 ───────────────────────────────────────────────
@@ -312,58 +362,87 @@ function renderSaveButton() {
   ui.saveBtn.textContent = saved ? "저장됨" : "저장";
 }
 
-/** 저장한 묶음들을 맨 아래에 그린다. 묶음마다 − 버튼으로 뺄 수 있고, 줄마다 결과를 확인할 수 있다. */
-function renderSaved() {
-  const boxes = state.saved.map((item) => {
-    const box = el("article", "saved-box");
+/**
+ * 저장한 번호 묶음과 구매한 로또를 그린다. 묶음마다 − 버튼으로 뺄 수 있고, 줄마다 결과를 확인할 수 있다.
+ * @param {BoxKind} kind
+ */
+function renderBoxes(kind) {
+  const boxes = boxList(kind).map((item) => {
+    const box = el("article", kind === "ticket" ? "saved-box ticket-box" : "saved-box");
+    box.dataset.box = String(item.createdAt);
     const head = el("header", "saved-head");
-    const title = el("h3", "", `저장된 ${item.targetRound}회차 추첨 번호`);
-    title.append(el("small", "", formatStamp(item.createdAt)));
+    const title =
+      kind === "ticket"
+        ? el("h3", "", `구매한 ${item.targetRound}회 로또`)
+        : el("h3", "", `저장된 ${item.targetRound}회차 추첨 번호`);
+    title.append(el("small", "", kind === "ticket" ? `${formatShortDay(item.targetRound)} 추첨` : formatStamp(item.createdAt)));
     const remove = el("button", "minus-btn", "−");
     remove.setAttribute("type", "button");
-    remove.setAttribute("aria-label", `저장된 ${item.targetRound}회차 번호 빼기`);
-    remove.addEventListener("click", () => removeSaved(item.createdAt));
+    remove.setAttribute(
+      "aria-label",
+      kind === "ticket" ? `구매한 ${item.targetRound}회 로또 빼기` : `저장된 ${item.targetRound}회차 번호 빼기`,
+    );
+    remove.addEventListener("click", () => removeBox(kind, item.createdAt));
     head.append(title, remove);
 
     const list = el("ol", "saved-games");
-    item.games.forEach((_, index) => list.append(savedLine(item, index)));
+    item.games.forEach((_, index) => list.append(boxLine(kind, item, index)));
     box.append(head, list);
     return box;
   });
-  ui.saved.replaceChildren(...boxes);
+  boxContainer(kind).replaceChildren(...boxes);
 }
 
 /**
- * 저장한 줄 하나.
+ * 결과 확인 전의 줄 모양: [A] 공 6개. (구매 확인 화면에서도 쓴다)
+ * @param {number[]} numbers
+ * @param {number} index
+ */
+function plainLine(numbers, index) {
+  const letter = GAME_LABELS[index];
+  const row = el("li", "saved-line");
+  row.setAttribute("aria-label", `${letter}줄: ${numbers.join(", ")}`);
+  const head = el("span", "line-head");
+  head.setAttribute("aria-hidden", "true");
+  head.append(el("span", "game-label", letter));
+  const balls = el("span", "line-balls");
+  balls.setAttribute("aria-hidden", "true");
+  for (const number of numbers) balls.append(el("span", `mini ${bandClass(number)}`, String(number)));
+  row.append(head, balls);
+  return row;
+}
+
+/**
+ * 묶음의 줄 하나.
  * 확인 전: [A] 공 6개 [결과 확인]
  * 확인 후: [등수/미당첨] 맞은 공만 제 색, 나머지는 회색 [당첨금]
- * @param {SavedRun} item
+ * @param {BoxKind} kind
+ * @param {Box} item
  * @param {number} index 0~4
  * @param {boolean} [reveal] 방금 확인한 줄이면 true (공이 하나씩 켜지고 꺼진다)
  */
-function savedLine(item, index, reveal = false) {
+function boxLine(kind, item, index, reveal = false) {
   const numbers = item.games[index];
   const letter = GAME_LABELS[index];
+  const draw = item.checked.includes(index) ? checkedDraw(item.targetRound) : null;
+
+  if (!draw) {
+    const row = plainLine(numbers, index);
+    row.dataset.line = lineKey(kind, item.createdAt, index);
+    const button = el("button", "check-btn", CHECK_LABEL);
+    button.setAttribute("type", "button");
+    button.setAttribute("aria-label", `${letter}줄 ${item.targetRound}회 결과 확인`);
+    button.addEventListener("click", () => openResult(kind, item.createdAt, index));
+    row.append(button);
+    return row;
+  }
+
   const row = el("li", "saved-line");
-  row.dataset.line = lineKey(item.createdAt, index);
+  row.dataset.line = lineKey(kind, item.createdAt, index);
   const head = el("span", "line-head");
   head.setAttribute("aria-hidden", "true");
   const balls = el("span", "line-balls");
   balls.setAttribute("aria-hidden", "true");
-
-  const draw = item.checked.includes(index) ? checkedDraw(item.targetRound) : null;
-  if (!draw) {
-    row.setAttribute("aria-label", `${letter}줄: ${numbers.join(", ")}`);
-    head.append(el("span", "game-label", letter));
-    for (const number of numbers) balls.append(el("span", `mini ${bandClass(number)}`, String(number)));
-    const button = el("button", "check-btn", CHECK_LABEL);
-    button.setAttribute("type", "button");
-    button.setAttribute("aria-label", `${letter}줄 ${item.targetRound}회 결과 확인`);
-    button.addEventListener("click", () => openResult(item.createdAt, index));
-    row.append(head, balls, button);
-    return row;
-  }
-
   const result = checkLine(numbers, draw);
   row.classList.add(result.rank > 0 ? "win" : "lose");
   if (reveal) row.classList.add("reveal");
@@ -393,18 +472,40 @@ function resultSentence(letter, result) {
   return `${letter}줄 ${rankText(result.rank)}. 맞은 번호 ${hits.length > 0 ? hits.join(", ") : "없음"}${money}`;
 }
 
+/** @param {BoxKind} kind */
+const boxList = (kind) => (kind === "ticket" ? state.tickets : state.saved);
+
+/** @param {BoxKind} kind */
+const boxContainer = (kind) => (kind === "ticket" ? ui.tickets : ui.saved);
+
 /**
+ * @param {BoxKind} kind
+ * @param {number} createdAt
+ * @returns {Box | undefined}
+ */
+const findBox = (kind, createdAt) => boxList(kind).find((item) => item.createdAt === createdAt);
+
+/**
+ * @param {BoxKind} kind
+ * @returns {boolean} 저장했으면 true
+ */
+const storeBoxes = (kind) => writeJson(kind === "ticket" ? STORE.tickets : STORE.saved, boxList(kind));
+
+/**
+ * @param {BoxKind} kind
  * @param {number} createdAt
  * @param {number} index
  */
-const lineKey = (createdAt, index) => `${createdAt}-${index}`;
+const lineKey = (kind, createdAt, index) => `${kind}-${createdAt}-${index}`;
 
 /**
+ * @param {BoxKind} kind
  * @param {number} createdAt
  * @param {number} index
  * @returns {HTMLElement | null}
  */
-const lineElement = (createdAt, index) => ui.saved.querySelector(`[data-line="${lineKey(createdAt, index)}"]`);
+const lineElement = (kind, createdAt, index) =>
+  boxContainer(kind).querySelector(`[data-line="${lineKey(kind, createdAt, index)}"]`);
 
 /**
  * 결과를 확인해 둔 회차 (당첨금이 있는 것만).
@@ -421,27 +522,59 @@ const knownDraw = (round) => checkedDraw(round) ?? state.recent.find((draw) => d
 /**
  * 저장돼 있던 묶음 목록을 검사한다. 이상한 묶음과 겹치는 묶음은 버린다.
  * @param {unknown} value
- * @returns {SavedRun[]}
+ * @returns {Box[]}
  */
 function parseSaved(value) {
   if (!Array.isArray(value)) return [];
-  /** @type {SavedRun[]} */
+  /** @type {Box[]} */
   const list = [];
   for (const item of value) {
     const run = parseRun(item);
     if (!run || list.some((kept) => kept.createdAt === run.createdAt)) continue;
-    list.push({ ...run, checked: parseChecked(/** @type {Record<string, unknown>} */ (item).checked) });
+    list.push({ ...run, checked: parseChecked(/** @type {Record<string, unknown>} */ (item).checked, run.games.length) });
   }
   return list.slice(0, MAX_SAVED);
 }
 
 /**
+ * 저장돼 있던 구매한 로또 목록을 검사한다. 이상한 것과 겹치는 것은 버린다.
  * @param {unknown} value
+ * @returns {TicketBox[]}
+ */
+function parseTickets(value) {
+  if (!Array.isArray(value)) return [];
+  /** @type {TicketBox[]} */
+  const list = [];
+  for (const item of value) {
+    if (item === null || typeof item !== "object") continue;
+    const { targetRound, createdAt, games, serial, checked } = /** @type {Record<string, unknown>} */ (item);
+    if (typeof targetRound !== "number" || !Number.isInteger(targetRound) || targetRound < 1) continue;
+    if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) continue;
+    if (!Array.isArray(games) || games.length < 1 || games.length > MAX_TICKET_GAMES) continue;
+    const cleanGames = games.map(parseGame);
+    if (cleanGames.some((game) => game === null)) continue;
+    const cleanSerial = serial === undefined || serial === null ? null : serial;
+    if (cleanSerial !== null && (typeof cleanSerial !== "string" || !/^\d{1,20}$/.test(cleanSerial))) continue;
+    if (list.some((kept) => kept.createdAt === createdAt)) continue;
+    list.push({
+      targetRound,
+      createdAt,
+      games: /** @type {number[][]} */ (cleanGames),
+      serial: cleanSerial,
+      checked: parseChecked(checked, games.length),
+    });
+  }
+  return list.slice(0, MAX_TICKETS);
+}
+
+/**
+ * @param {unknown} value
+ * @param {number} lineCount 묶음의 줄 수
  * @returns {number[]} 결과를 확인한 줄 번호 (오름차순, 겹침 없음)
  */
-function parseChecked(value) {
+function parseChecked(value, lineCount) {
   if (!Array.isArray(value)) return [];
-  const valid = value.filter((index) => Number.isInteger(index) && index >= 0 && index < GAMES_PER_RUN);
+  const valid = value.filter((index) => Number.isInteger(index) && index >= 0 && index < lineCount);
   return [...new Set(valid)].sort((a, b) => a - b);
 }
 
@@ -575,22 +708,32 @@ function saveRun() {
     return;
   }
   state.saved = next;
-  renderSaved();
+  renderBoxes("saved");
   renderSaveButton();
 }
 
-/** @param {number} createdAt 뺄 묶음을 뽑은 시각 */
-function removeSaved(createdAt) {
-  state.saved = state.saved.filter((item) => item.createdAt !== createdAt);
-  writeJson(STORE.saved, state.saved);
+/**
+ * 묶음 하나를 뺀다. 구매한 로또는 다시 넣으려면 용지가 있어야 하니 한 번 더 묻는다.
+ * @param {BoxKind} kind
+ * @param {number} createdAt 뺄 묶음을 저장한 시각
+ */
+function removeBox(kind, createdAt) {
+  const item = findBox(kind, createdAt);
+  if (!item) return;
+  if (kind === "ticket" && !window.confirm(`구매한 ${item.targetRound}회 로또를 목록에서 뺄까요?`)) return;
+  if (kind === "ticket") state.tickets = state.tickets.filter((ticket) => ticket.createdAt !== createdAt);
+  else state.saved = state.saved.filter((saved) => saved.createdAt !== createdAt);
+  storeBoxes(kind);
   pruneResults();
-  renderSaved();
-  renderSaveButton();
+  renderBoxes(kind);
+  if (kind === "saved") renderSaveButton();
 }
 
 /** 확인해 둔 회차 결과 중 이제 쓰는 줄이 없는 회차는 버린다. */
 function pruneResults() {
-  const rounds = new Set(state.saved.filter((item) => item.checked.length > 0).map((item) => item.targetRound));
+  const rounds = new Set(
+    [...state.saved, ...state.tickets].filter((item) => item.checked.length > 0).map((item) => item.targetRound),
+  );
   const kept = state.results.filter((draw) => rounds.has(draw.round));
   if (kept.length === state.results.length) return;
   state.results = kept;
@@ -599,12 +742,13 @@ function pruneResults() {
 
 /**
  * 결과 확인 버튼에 잠깐 알림을 띄웠다가 되돌린다.
+ * @param {BoxKind} kind
  * @param {number} createdAt
  * @param {number} index
  * @param {string} text
  */
-function flashCheckButton(createdAt, index, text) {
-  const button = lineElement(createdAt, index)?.querySelector(".check-btn");
+function flashCheckButton(kind, createdAt, index, text) {
+  const button = lineElement(kind, createdAt, index)?.querySelector(".check-btn");
   if (!(button instanceof HTMLButtonElement)) return;
   button.disabled = true;
   button.textContent = text;
@@ -646,23 +790,25 @@ function takeNewerDraws(draws) {
 }
 
 /**
- * 저장한 줄 하나의 결과를 연다. 그 회차 결과를 모르면 동행복권에서 받아 온다.
+ * 줄 하나의 결과를 연다. 그 회차 결과를 모르면 동행복권에서 받아 온다.
+ * 당첨 여부는 사용자가 줄을 열 때만 보여 준다 (먼저 알려 주지 않는다).
+ * @param {BoxKind} kind
  * @param {number} createdAt
  * @param {number} index
  */
-async function openResult(createdAt, index) {
-  const item = state.saved.find((saved) => saved.createdAt === createdAt);
+async function openResult(kind, createdAt, index) {
+  const item = findBox(kind, createdAt);
   if (!item || item.checked.includes(index)) return;
   const round = item.targetRound;
 
   let draw = knownDraw(round);
   if (!draw) {
     if (round > estimateLatestRound()) {
-      flashCheckButton(createdAt, index, "추첨 전");
+      flashCheckButton(kind, createdAt, index, "추첨 전");
       ui.announcer.textContent = `${round}회는 ${formatDrawDay(round)} 추첨 뒤에 확인할 수 있어요.`;
       return;
     }
-    const button = lineElement(createdAt, index)?.querySelector(".check-btn");
+    const button = lineElement(kind, createdAt, index)?.querySelector(".check-btn");
     if (button instanceof HTMLButtonElement) {
       button.disabled = true;
       button.textContent = "확인 중";
@@ -671,36 +817,194 @@ async function openResult(createdAt, index) {
       draw = await loadDraw(round);
     } catch (error) {
       console.warn("당첨 결과 받기 실패:", error);
-      flashCheckButton(createdAt, index, "다시 시도");
+      flashCheckButton(kind, createdAt, index, "다시 시도");
       ui.announcer.textContent = "당첨 결과를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.";
       return;
     }
     if (!draw) {
-      flashCheckButton(createdAt, index, "발표 전");
+      flashCheckButton(kind, createdAt, index, "발표 전");
       ui.announcer.textContent = `${round}회 결과가 아직 올라오지 않았어요. 잠시 뒤 다시 확인해 주세요.`;
       return;
     }
   }
-  showResult(createdAt, index, draw);
+  showResult(kind, createdAt, index, draw);
 }
 
 /**
  * 확인한 줄을 저장해 두고 그 줄을 결과 모양으로 바꾼다.
+ * @param {BoxKind} kind
  * @param {number} createdAt
  * @param {number} index
  * @param {Draw} draw
  */
-function showResult(createdAt, index, draw) {
+function showResult(kind, createdAt, index, draw) {
   // 받아 오는 동안 묶음을 뺐거나 이미 열었을 수 있다.
-  const item = state.saved.find((saved) => saved.createdAt === createdAt);
+  const item = findBox(kind, createdAt);
   if (!item || item.checked.includes(index)) return;
-  item.checked = parseChecked([...item.checked, index]);
+  item.checked = parseChecked([...item.checked, index], item.games.length);
   state.results = mergeDraws(state.results, [draw]);
-  writeJson(STORE.saved, state.saved);
+  storeBoxes(kind);
   writeJson(STORE.results, state.results);
 
-  lineElement(createdAt, index)?.replaceWith(savedLine(item, index, !reducedMotion.matches));
+  lineElement(kind, createdAt, index)?.replaceWith(boxLine(kind, item, index, !reducedMotion.matches));
   ui.announcer.textContent = resultSentence(GAME_LABELS[index], checkLine(item.games[index], draw));
+}
+
+// ── 구매한 로또 QR 스캔 ─────────────────────────────────────
+
+const scanner = createScanner(ui.scanVideo);
+
+/** 스캔 화면이 열려 있는지 */
+const isScannerOpen = () => !ui.scanner.hidden;
+
+/** @param {string} text */
+function setScanMessage(text, warn = false) {
+  ui.scanMsg.textContent = text;
+  ui.scanMsg.classList.toggle("warn", warn);
+}
+
+/**
+ * 카메라를 쓸 수 없을 때 까닭을 알려 준다.
+ * @param {unknown} error
+ */
+function cameraErrorText(error) {
+  const name = error instanceof DOMException || error instanceof Error ? error.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    return "카메라 권한이 꺼져 있어요. 설정에서 카메라를 허용하거나 아래 '사진에서 읽기'를 써 주세요.";
+  }
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "카메라를 찾지 못했어요. 아래 '사진에서 읽기'를 써 주세요.";
+  if (name === "NotReadableError") return "다른 앱이 카메라를 쓰고 있어요. 그 앱을 닫고 다시 열어 주세요.";
+  return "카메라를 켜지 못했어요. 아래 '사진에서 읽기'를 써 주세요.";
+}
+
+/** 카메라를 켜고 QR 을 찾기 시작한다. */
+async function startCamera() {
+  state.scanned = null;
+  ui.scanConfirm.hidden = true;
+  ui.scanCamera.hidden = false;
+  setScanMessage("로또 용지의 QR 코드를 네모 안에 비춰 주세요");
+  try {
+    await scanner.start(takeQrText);
+  } catch (error) {
+    console.warn("카메라 켜기 실패:", error);
+    if (isScannerOpen() && !state.scanned) setScanMessage(cameraErrorText(error), true);
+  }
+}
+
+function openScanner() {
+  if (isScannerOpen()) return;
+  ui.scanner.hidden = false;
+  document.body.classList.add("modal-open");
+  ui.scanClose.focus();
+  startCamera();
+}
+
+function closeScanner() {
+  if (!isScannerOpen()) return;
+  scanner.stop();
+  state.scanned = null;
+  ui.scanner.hidden = true;
+  document.body.classList.remove("modal-open");
+  ui.qrBtn.focus();
+}
+
+/**
+ * QR 에서 읽은 글자를 받는다. 로또 용지면 카메라를 끄고 확인 화면으로 넘어간다.
+ * @param {string} text
+ * @returns {boolean} 로또 용지라서 그만 읽어도 되면 true
+ */
+function takeQrText(text) {
+  const ticket = parseTicketQr(text);
+  if (!ticket) {
+    setScanMessage("로또 용지 QR 이 아니에요. 용지에 찍힌 QR 을 비춰 주세요.", true);
+    return false;
+  }
+  scanner.stop();
+  showScannedTicket(ticket);
+  return true;
+}
+
+/**
+ * 이미 넣어 둔 용지인지. 일련번호가 있으면 일련번호로, 없으면 회차와 번호로 따진다.
+ * @param {Ticket} ticket
+ */
+function findSameTicket(ticket) {
+  return state.tickets.find((kept) => {
+    if (kept.targetRound !== ticket.round) return false;
+    if (kept.serial && ticket.serial) return kept.serial === ticket.serial;
+    return kept.games.length === ticket.games.length && kept.games.every((game, i) => game.join() === ticket.games[i].join());
+  });
+}
+
+/**
+ * 읽은 용지를 보여 주고 저장할지 묻는다. 당첨 여부는 여기서 보여 주지 않는다.
+ * @param {Ticket} ticket
+ */
+function showScannedTicket(ticket) {
+  state.scanned = ticket;
+  ui.scanCamera.hidden = true;
+  ui.scanConfirm.hidden = false;
+  ui.confirmTitle.textContent = `${ticket.round}회 로또 · ${ticket.games.length}줄`;
+  ui.confirmSub.textContent = `${formatDrawDay(ticket.round)} 추첨`;
+  ui.confirmLines.replaceChildren(...ticket.games.map((numbers, index) => plainLine(numbers, index)));
+  const same = findSameTicket(ticket);
+  ui.confirmNote.textContent = same ? "이미 넣어 둔 용지예요." : "번호가 용지와 같은지 확인하고 저장해 주세요.";
+  ui.confirmNote.classList.toggle("warn", Boolean(same));
+  ui.confirmSave.disabled = Boolean(same);
+  ui.confirmSave.textContent = same ? "이미 저장됨" : "구매한 로또에 저장";
+  ui.confirmSave.focus();
+  ui.announcer.textContent = `${ticket.round}회 로또 ${ticket.games.length}줄을 읽었어요.`;
+}
+
+/** 확인 화면의 용지를 구매한 로또 맨 위에 넣는다. */
+function saveScannedTicket() {
+  const ticket = state.scanned;
+  if (!ticket || findSameTicket(ticket)) return;
+  if (state.tickets.length >= MAX_TICKETS) {
+    ui.confirmNote.textContent = `구매한 로또는 ${MAX_TICKETS}장까지 넣을 수 있어요. 지난 용지를 빼고 다시 해 주세요.`;
+    ui.confirmNote.classList.add("warn");
+    return;
+  }
+  /** @type {TicketBox} */
+  const item = {
+    targetRound: ticket.round,
+    createdAt: Date.now(),
+    games: ticket.games.map((numbers) => [...numbers]),
+    serial: ticket.serial,
+    checked: [],
+  };
+  const next = [item, ...state.tickets];
+  if (!writeJson(STORE.tickets, next)) {
+    ui.confirmNote.textContent = "저장하지 못했어요. 휴대폰 저장 공간을 확인해 주세요.";
+    ui.confirmNote.classList.add("warn");
+    return;
+  }
+  state.tickets = next;
+  renderBoxes("ticket");
+  closeScanner();
+  ui.tickets.querySelector(`[data-box="${item.createdAt}"]`)?.scrollIntoView({ behavior: reducedMotion.matches ? "auto" : "smooth", block: "center" });
+  ui.announcer.textContent = `구매한 ${item.targetRound}회 로또 ${item.games.length}줄을 저장했어요.`;
+}
+
+/** 사진에서 QR 을 읽는다. */
+async function readPhoto() {
+  const file = ui.scanPhoto.files?.[0];
+  ui.scanPhoto.value = "";
+  if (!file) return;
+  scanner.stop();
+  setScanMessage("사진에서 QR 을 찾는 중이에요");
+  try {
+    const text = await readQrFromPhoto(file);
+    if (!isScannerOpen()) return;
+    if (text === null) {
+      setScanMessage("사진에서 QR 을 찾지 못했어요. QR 이 크고 또렷하게 나오게 다시 찍어 주세요.", true);
+      return;
+    }
+    if (!takeQrText(text)) return;
+  } catch (error) {
+    console.warn("사진 읽기 실패:", error);
+    if (isScannerOpen()) setScanMessage("사진을 읽지 못했어요. 다른 사진으로 해 주세요.", true);
+  }
 }
 
 function readWeightsForm() {
@@ -718,6 +1022,15 @@ function bindEvents() {
   ui.drawBtn.addEventListener("click", drawGames);
   ui.saveBtn.addEventListener("click", saveRun);
   ui.refreshBtn.addEventListener("click", syncDraws);
+
+  ui.qrBtn.addEventListener("click", openScanner);
+  ui.scanClose.addEventListener("click", closeScanner);
+  ui.confirmRetry.addEventListener("click", startCamera);
+  ui.confirmSave.addEventListener("click", saveScannedTicket);
+  ui.scanPhoto.addEventListener("change", readPhoto);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && isScannerOpen()) closeScanner();
+  });
 
   ui.weightsForm.addEventListener("submit", (event) => event.preventDefault());
   ui.weightsForm.addEventListener("input", () => {
@@ -738,8 +1051,13 @@ function bindEvents() {
     fillWeightsForm();
   });
 
-  // 켜 둔 채로 토요일 추첨이 지나갔을 수 있으니, 다시 볼 때 한 번 더 확인한다.
   document.addEventListener("visibilitychange", () => {
+    // 다른 앱으로 넘어가면 카메라를 끄고, 돌아오면 다시 켠다.
+    if (isScannerOpen() && !ui.scanCamera.hidden) {
+      if (document.visibilityState === "hidden") scanner.stop();
+      else startCamera();
+    }
+    // 켜 둔 채로 토요일 추첨이 지나갔을 수 있으니, 다시 볼 때 한 번 더 확인한다.
     if (document.visibilityState === "visible" && Date.now() - state.lastSyncAt > RESYNC_AFTER_MS) syncDraws();
   });
 }
@@ -748,6 +1066,7 @@ async function init() {
   state.weights = sanitizeWeights(readJson(STORE.weights)) ?? { ...DEFAULT_WEIGHTS };
   state.run = parseRun(readJson(STORE.run));
   state.saved = parseSaved(readJson(STORE.saved));
+  state.tickets = parseTickets(readJson(STORE.tickets));
   state.results = mergeDraws(readJson(STORE.results)).filter((draw) => draw.prizes);
   pruneResults();
 
@@ -755,7 +1074,8 @@ async function init() {
   fillWeightsForm();
   renderRun();
   renderRecent();
-  renderSaved();
+  renderBoxes("ticket");
+  renderBoxes("saved");
 
   /** @type {Draw[]} */
   let bundled = [];

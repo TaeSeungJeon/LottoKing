@@ -30,18 +30,35 @@
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
           <h1>LottoKing</h1>
         </div>
-        <button id="refreshBtn" class="icon-btn" type="button" aria-label="새 회차 확인" title="새 회차 확인">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-            <path
-              d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </button>
+        <div class="top-actions">
+          <button id="qrBtn" class="icon-btn" type="button" aria-label="구매한 로또 QR 스캔" title="구매한 로또 QR 스캔">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+                <rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.4" />
+                <rect x="14" y="3.5" width="6.5" height="6.5" rx="1.4" />
+                <rect x="3.5" y="14" width="6.5" height="6.5" rx="1.4" />
+              </g>
+              <g fill="currentColor">
+                <rect x="14" y="14" width="2.6" height="2.6" rx="0.5" />
+                <rect x="17.9" y="17.9" width="2.6" height="2.6" rx="0.5" />
+                <rect x="17.9" y="14" width="2.6" height="2.6" rx="0.5" />
+                <rect x="14" y="17.9" width="2.6" height="2.6" rx="0.5" />
+              </g>
+            </svg>
+          </button>
+          <button id="refreshBtn" class="icon-btn" type="button" aria-label="새 회차 확인" title="새 회차 확인">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
       </header>
 
       <section class="hero" aria-live="polite">
@@ -92,6 +109,8 @@
           </form>
         </details>
 
+        <section id="tickets" class="saved" aria-label="구매한 로또"></section>
+
         <section id="saved" class="saved" aria-label="저장한 번호"></section>
 
         <p class="disclaimer">재미로 만든 장난감이에요. 당첨 확률을 높여 주지 않습니다.</p>
@@ -102,6 +121,42 @@
           <span class="draw-ball" aria-hidden="true"></span>
           <span id="drawLabel">번호 뽑기</span>
         </button>
+      </div>
+    </div>
+
+    <div id="scanner" class="scanner" role="dialog" aria-modal="true" aria-labelledby="scanTitle" hidden>
+      <div class="scanner-sheet">
+        <header class="scanner-head">
+          <h2 id="scanTitle">구매한 로또 QR 스캔</h2>
+          <button id="scanClose" class="icon-btn" type="button" aria-label="닫기" title="닫기">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+            </svg>
+          </button>
+        </header>
+
+        <div id="scanCamera" class="scan-camera">
+          <div class="scan-view">
+            <video id="scanVideo" muted playsinline autoplay></video>
+            <span class="scan-frame" aria-hidden="true"></span>
+          </div>
+          <p id="scanMsg" class="scan-msg" aria-live="polite"></p>
+          <label class="ghost-btn scan-photo">
+            사진에서 읽기
+            <input id="scanPhoto" class="sr-only" type="file" accept="image/*" />
+          </label>
+        </div>
+
+        <div id="scanConfirm" class="scan-confirm" hidden>
+          <h3 id="confirmTitle"></h3>
+          <p id="confirmSub" class="scan-sub"></p>
+          <ol id="confirmLines" class="saved-games"></ol>
+          <p id="confirmNote" class="scan-msg"></p>
+          <div class="scan-actions">
+            <button id="confirmRetry" class="ghost-btn" type="button">다시 스캔</button>
+            <button id="confirmSave" class="primary-btn" type="button">구매한 로또에 저장</button>
+          </div>
+        </div>
       </div>
     </div>
 

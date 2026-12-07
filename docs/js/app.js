@@ -1,11 +1,22 @@
 /**
- * LottoToy 화면.
- * 규칙 계산은 rules.js, 회차 데이터는 draws.js 가 맡고 여기서는 화면과 저장만 다룬다.
+ * LottoKing 화면.
+ * 규칙 계산은 rules.js, 회차 데이터는 draws.js, 등수 계산은 result.js 가 맡고 여기서는 화면과 저장만 다룬다.
  * 밖에서 온 값은 글자(textContent)로만 화면에 넣는다.
  */
 
-import { fetchLatestDraws, fetchNewerDraws, latestBasis, loadBundledDraws, mergeDraws, recentDraws } from "./draws.js";
+import {
+  drawDateOf,
+  estimateLatestRound,
+  fetchDrawsAround,
+  fetchLatestDraws,
+  fetchNewerDraws,
+  latestBasis,
+  loadBundledDraws,
+  mergeDraws,
+  recentDraws,
+} from "./draws.js";
 import { createRandomInt } from "./random.js";
+import { checkLine } from "./result.js";
 import {
   BANDS,
   DEFAULT_WEIGHTS,
@@ -25,11 +36,14 @@ import { readJson, writeJson } from "./storage.js";
  * @typedef {import("./draws.js").Draw} Draw
  * @typedef {import("./rules.js").Kind} Kind
  * @typedef {import("./rules.js").Weights} Weights
+ * @typedef {import("./result.js").LineResult} LineResult
  * @typedef {{ targetRound: number, createdAt: number, games: number[][] }} Run
  *   한 번 뽑은 결과. targetRound: 몇 회 추첨용인지, games: 5줄 × 번호 6개(오름차순)
+ * @typedef {Run & { checked: number[] }} SavedRun
+ *   저장한 묶음. checked: 결과를 확인한 줄 번호(0~4)
  */
 
-const STORE = { draws: "draws:v1", weights: "weights:v1", run: "run:v2", saved: "saved:v1" };
+const STORE = { draws: "draws:v1", weights: "weights:v1", run: "run:v2", saved: "saved:v1", results: "results:v1" };
 /** 저장해 둘 수 있는 묶음(5줄) 수 */
 const MAX_SAVED = 30;
 /** @type {Record<Kind, string>} 확률 설정에 보이는 이름 */
@@ -43,6 +57,9 @@ const ROW_STAGGER_MS = 110;
 const BALL_STAGGER_MS = 55;
 /** 화면을 다시 볼 때 이만큼 지났으면 새 회차를 다시 확인한다 */
 const RESYNC_AFTER_MS = 30 * 60 * 1000;
+const CHECK_LABEL = "결과 확인";
+/** 결과 확인 버튼에 띄운 알림(추첨 전 등)을 되돌리는 시간 */
+const FLASH_MS = 1800;
 
 /**
  * @template {HTMLElement} T
@@ -86,8 +103,12 @@ const state = {
   weights: { ...DEFAULT_WEIGHTS },
   /** @type {Run | null} 지금 화면에 있는 5줄 */
   run: null,
-  /** @type {Run[]} 저장해 둔 묶음들 (최근에 저장한 것이 앞) */
+  /** @type {SavedRun[]} 저장해 둔 묶음들 (최근에 저장한 것이 앞) */
   saved: [],
+  /** @type {Draw[]} 저장한 줄의 결과를 확인한 회차 (당첨금 포함). 최근 회차 목록에서 밀려나도 남겨 둔다 */
+  results: [],
+  /** @type {Map<number, Promise<Draw | null>>} 지금 동행복권에서 받아 오는 회차 */
+  pending: new Map(),
   rolling: false,
   syncing: false,
   lastSyncAt: 0,
@@ -132,6 +153,18 @@ function formatStamp(timeMs) {
   const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
   return `${date.getMonth() + 1}.${date.getDate()} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
+
+/** @param {number} round */
+function formatDrawDay(round) {
+  const date = parseIsoDate(drawDateOf(round));
+  return `${date.getUTCMonth() + 1}월 ${date.getUTCDate()}일(${WEEKDAYS[date.getUTCDay()]})`;
+}
+
+/** @param {number} won */
+const formatWon = (won) => `${won.toLocaleString("ko-KR")}원`;
+
+/** @param {number} rank 0 이면 미당첨 */
+const rankText = (rank) => (rank > 0 ? `${rank}등` : "미당첨");
 
 /** 다음에 추첨할 회차. 회차 정보가 없으면 null */
 function nextRound() {
@@ -279,7 +312,7 @@ function renderSaveButton() {
   ui.saveBtn.textContent = saved ? "저장됨" : "저장";
 }
 
-/** 저장한 묶음들을 맨 아래에 그린다. 묶음마다 − 버튼으로 뺄 수 있다. */
+/** 저장한 묶음들을 맨 아래에 그린다. 묶음마다 − 버튼으로 뺄 수 있고, 줄마다 결과를 확인할 수 있다. */
 function renderSaved() {
   const boxes = state.saved.map((item) => {
     const box = el("article", "saved-box");
@@ -293,19 +326,7 @@ function renderSaved() {
     head.append(title, remove);
 
     const list = el("ol", "saved-games");
-    item.games.forEach((numbers, index) => {
-      const row = el("li");
-      row.setAttribute("aria-label", `${GAME_LABELS[index]}줄: ${numbers.join(", ")}`);
-      const label = el("span", "game-label", GAME_LABELS[index]);
-      label.setAttribute("aria-hidden", "true");
-      row.append(label);
-      for (const number of numbers) {
-        const ball = el("span", `mini ${bandClass(number)}`, String(number));
-        ball.setAttribute("aria-hidden", "true");
-        row.append(ball);
-      }
-      list.append(row);
-    });
+    item.games.forEach((_, index) => list.append(savedLine(item, index)));
     box.append(head, list);
     return box;
   });
@@ -313,19 +334,115 @@ function renderSaved() {
 }
 
 /**
+ * 저장한 줄 하나.
+ * 확인 전: [A] 공 6개 [결과 확인]
+ * 확인 후: [등수/미당첨] 맞은 공만 제 색, 나머지는 회색 [당첨금]
+ * @param {SavedRun} item
+ * @param {number} index 0~4
+ * @param {boolean} [reveal] 방금 확인한 줄이면 true (공이 하나씩 켜지고 꺼진다)
+ */
+function savedLine(item, index, reveal = false) {
+  const numbers = item.games[index];
+  const letter = GAME_LABELS[index];
+  const row = el("li", "saved-line");
+  row.dataset.line = lineKey(item.createdAt, index);
+  const head = el("span", "line-head");
+  head.setAttribute("aria-hidden", "true");
+  const balls = el("span", "line-balls");
+  balls.setAttribute("aria-hidden", "true");
+
+  const draw = item.checked.includes(index) ? checkedDraw(item.targetRound) : null;
+  if (!draw) {
+    row.setAttribute("aria-label", `${letter}줄: ${numbers.join(", ")}`);
+    head.append(el("span", "game-label", letter));
+    for (const number of numbers) balls.append(el("span", `mini ${bandClass(number)}`, String(number)));
+    const button = el("button", "check-btn", CHECK_LABEL);
+    button.setAttribute("type", "button");
+    button.setAttribute("aria-label", `${letter}줄 ${item.targetRound}회 결과 확인`);
+    button.addEventListener("click", () => openResult(item.createdAt, index));
+    row.append(head, balls, button);
+    return row;
+  }
+
+  const result = checkLine(numbers, draw);
+  row.classList.add(result.rank > 0 ? "win" : "lose");
+  if (reveal) row.classList.add("reveal");
+  row.setAttribute("aria-label", resultSentence(letter, result));
+  head.append(el("span", `rank rank-${result.rank}`, rankText(result.rank)));
+  result.balls.forEach((ball, i) => {
+    const look = ball.hit ? (ball.bonus ? "hit bonus-hit" : "hit") : "off";
+    const mini = el("span", `mini ${bandClass(ball.number)} ${look}`, String(ball.number));
+    if (ball.bonus) mini.title = "보너스 번호";
+    mini.style.setProperty("--i", String(i));
+    balls.append(mini);
+  });
+  const prize = el("span", "prize", result.prize === null ? "—" : formatWon(result.prize));
+  prize.setAttribute("aria-hidden", "true");
+  row.append(head, balls, prize);
+  return row;
+}
+
+/**
+ * 화면 읽기 프로그램에 읽어 줄 결과 한 줄.
+ * @param {string} letter
+ * @param {LineResult} result
+ */
+function resultSentence(letter, result) {
+  const hits = result.balls.filter((ball) => ball.hit).map((ball) => (ball.bonus ? `${ball.number}(보너스)` : String(ball.number)));
+  const money = result.rank > 0 && result.prize !== null ? `, 당첨금 ${formatWon(result.prize)}` : "";
+  return `${letter}줄 ${rankText(result.rank)}. 맞은 번호 ${hits.length > 0 ? hits.join(", ") : "없음"}${money}`;
+}
+
+/**
+ * @param {number} createdAt
+ * @param {number} index
+ */
+const lineKey = (createdAt, index) => `${createdAt}-${index}`;
+
+/**
+ * @param {number} createdAt
+ * @param {number} index
+ * @returns {HTMLElement | null}
+ */
+const lineElement = (createdAt, index) => ui.saved.querySelector(`[data-line="${lineKey(createdAt, index)}"]`);
+
+/**
+ * 결과를 확인해 둔 회차 (당첨금이 있는 것만).
+ * @param {number} round
+ */
+const checkedDraw = (round) => state.results.find((draw) => draw.round === round && draw.prizes) ?? null;
+
+/**
+ * 받아 오지 않고 바로 쓸 수 있는 회차 결과 (확인해 둔 것 또는 최근 회차, 당첨금이 있는 것만).
+ * @param {number} round
+ */
+const knownDraw = (round) => checkedDraw(round) ?? state.recent.find((draw) => draw.round === round && draw.prizes) ?? null;
+
+/**
  * 저장돼 있던 묶음 목록을 검사한다. 이상한 묶음과 겹치는 묶음은 버린다.
  * @param {unknown} value
- * @returns {Run[]}
+ * @returns {SavedRun[]}
  */
 function parseSaved(value) {
   if (!Array.isArray(value)) return [];
-  /** @type {Run[]} */
+  /** @type {SavedRun[]} */
   const list = [];
   for (const item of value) {
     const run = parseRun(item);
-    if (run && !list.some((kept) => kept.createdAt === run.createdAt)) list.push(run);
+    if (!run || list.some((kept) => kept.createdAt === run.createdAt)) continue;
+    list.push({ ...run, checked: parseChecked(/** @type {Record<string, unknown>} */ (item).checked) });
   }
   return list.slice(0, MAX_SAVED);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {number[]} 결과를 확인한 줄 번호 (오름차순, 겹침 없음)
+ */
+function parseChecked(value) {
+  if (!Array.isArray(value)) return [];
+  const valid = value.filter((index) => Number.isInteger(index) && index >= 0 && index < GAMES_PER_RUN);
+  return [...new Set(valid)].sort((a, b) => a - b);
 }
 
 /** @param {Weights | null} weights null 이면 입력이 잘못된 상태 */
@@ -452,7 +569,7 @@ function saveRun() {
     flashSaveButton(`${MAX_SAVED}개까지만 저장돼요`);
     return;
   }
-  const next = [{ ...run, games: run.games.map((numbers) => [...numbers]) }, ...state.saved];
+  const next = [{ ...run, games: run.games.map((numbers) => [...numbers]), checked: [] }, ...state.saved];
   if (!writeJson(STORE.saved, next)) {
     flashSaveButton("저장 실패");
     return;
@@ -466,8 +583,124 @@ function saveRun() {
 function removeSaved(createdAt) {
   state.saved = state.saved.filter((item) => item.createdAt !== createdAt);
   writeJson(STORE.saved, state.saved);
+  pruneResults();
   renderSaved();
   renderSaveButton();
+}
+
+/** 확인해 둔 회차 결과 중 이제 쓰는 줄이 없는 회차는 버린다. */
+function pruneResults() {
+  const rounds = new Set(state.saved.filter((item) => item.checked.length > 0).map((item) => item.targetRound));
+  const kept = state.results.filter((draw) => rounds.has(draw.round));
+  if (kept.length === state.results.length) return;
+  state.results = kept;
+  writeJson(STORE.results, kept);
+}
+
+/**
+ * 결과 확인 버튼에 잠깐 알림을 띄웠다가 되돌린다.
+ * @param {number} createdAt
+ * @param {number} index
+ * @param {string} text
+ */
+function flashCheckButton(createdAt, index, text) {
+  const button = lineElement(createdAt, index)?.querySelector(".check-btn");
+  if (!(button instanceof HTMLButtonElement)) return;
+  button.disabled = true;
+  button.textContent = text;
+  window.setTimeout(() => {
+    if (!button.isConnected) return;
+    button.disabled = false;
+    button.textContent = CHECK_LABEL;
+  }, FLASH_MS);
+}
+
+/**
+ * 동행복권에서 round 회 앞뒤를 받아 그 회차 결과를 돌려준다. 같은 회차를 동시에 두 번 묻지 않는다.
+ * @param {number} round
+ * @returns {Promise<Draw | null>} 아직 결과가 안 올라왔으면 null
+ */
+function loadDraw(round) {
+  let request = state.pending.get(round);
+  if (!request) {
+    request = fetchDrawsAround(round)
+      .then((draws) => {
+        takeNewerDraws(draws);
+        return draws.find((draw) => draw.round === round && draw.prizes) ?? null;
+      })
+      .finally(() => state.pending.delete(round));
+    state.pending.set(round, request);
+  }
+  return request;
+}
+
+/**
+ * 받아 온 회차 중 화면에 있는 것보다 새 회차가 있으면 최근 회차에도 반영한다.
+ * @param {Draw[]} draws
+ */
+function takeNewerDraws(draws) {
+  if (!state.basis || state.recent.length === 0) return;
+  const last = state.recent[state.recent.length - 1].round;
+  if (!draws.some((draw) => draw.round > last)) return;
+  if (applyDraws(mergeDraws(state.recent, draws))) writeJson(STORE.draws, state.recent);
+}
+
+/**
+ * 저장한 줄 하나의 결과를 연다. 그 회차 결과를 모르면 동행복권에서 받아 온다.
+ * @param {number} createdAt
+ * @param {number} index
+ */
+async function openResult(createdAt, index) {
+  const item = state.saved.find((saved) => saved.createdAt === createdAt);
+  if (!item || item.checked.includes(index)) return;
+  const round = item.targetRound;
+
+  let draw = knownDraw(round);
+  if (!draw) {
+    if (round > estimateLatestRound()) {
+      flashCheckButton(createdAt, index, "추첨 전");
+      ui.announcer.textContent = `${round}회는 ${formatDrawDay(round)} 추첨 뒤에 확인할 수 있어요.`;
+      return;
+    }
+    const button = lineElement(createdAt, index)?.querySelector(".check-btn");
+    if (button instanceof HTMLButtonElement) {
+      button.disabled = true;
+      button.textContent = "확인 중";
+    }
+    try {
+      draw = await loadDraw(round);
+    } catch (error) {
+      console.warn("당첨 결과 받기 실패:", error);
+      flashCheckButton(createdAt, index, "다시 시도");
+      ui.announcer.textContent = "당첨 결과를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.";
+      return;
+    }
+    if (!draw) {
+      flashCheckButton(createdAt, index, "발표 전");
+      ui.announcer.textContent = `${round}회 결과가 아직 올라오지 않았어요. 잠시 뒤 다시 확인해 주세요.`;
+      return;
+    }
+  }
+  showResult(createdAt, index, draw);
+}
+
+/**
+ * 확인한 줄을 저장해 두고 그 줄을 결과 모양으로 바꾼다.
+ * @param {number} createdAt
+ * @param {number} index
+ * @param {Draw} draw
+ */
+function showResult(createdAt, index, draw) {
+  // 받아 오는 동안 묶음을 뺐거나 이미 열었을 수 있다.
+  const item = state.saved.find((saved) => saved.createdAt === createdAt);
+  if (!item || item.checked.includes(index)) return;
+  item.checked = parseChecked([...item.checked, index]);
+  state.results = mergeDraws(state.results, [draw]);
+  writeJson(STORE.saved, state.saved);
+  writeJson(STORE.results, state.results);
+
+  lineElement(createdAt, index)?.replaceWith(savedLine(item, index, !reducedMotion.matches));
+  ui.announcer.textContent = resultSentence(GAME_LABELS[index], checkLine(item.games[index], draw));
 }
 
 function readWeightsForm() {
@@ -515,6 +748,8 @@ async function init() {
   state.weights = sanitizeWeights(readJson(STORE.weights)) ?? { ...DEFAULT_WEIGHTS };
   state.run = parseRun(readJson(STORE.run));
   state.saved = parseSaved(readJson(STORE.saved));
+  state.results = mergeDraws(readJson(STORE.results)).filter((draw) => draw.prizes);
+  pruneResults();
 
   bindEvents();
   fillWeightsForm();

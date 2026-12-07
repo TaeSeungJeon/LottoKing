@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  drawDateOf,
   estimateLatestRound,
+  fetchDrawsAround,
   fetchLatestDraws,
   fetchNewerDraws,
   isValidDraw,
@@ -38,8 +40,18 @@ describe("회차 형식 검사", () => {
       "소수 번호": { ...good, numbers: [9.5, 19, 23, 28, 33, 44] },
       "보너스가 당첨번호와 겹침": { ...good, bonus: 44 },
       "보너스 범위 밖": { ...good, bonus: 0 },
+      "당첨금 4개": { ...good, prizes: [1, 2, 3, 4] },
+      "당첨금 음수": { ...good, prizes: [1, 2, 3, 4, -5] },
+      "당첨금 소수": { ...good, prizes: [1, 2, 3, 4, 5.5] },
+      "당첨금 문자열": { ...good, prizes: [1, 2, 3, 4, "5000"] },
+      "당첨금이 목록 아님": { ...good, prizes: null },
     };
     for (const [name, value] of Object.entries(cases)) assert.equal(isValidDraw(value), false, name);
+  });
+
+  it("당첨금은 없어도 되고, 있으면 1~5등 5개다", () => {
+    assert.ok(isValidDraw({ ...good, prizes: [1759099758, 55844437, 1266451, 50000, 5000] }));
+    assert.ok(isValidDraw({ ...good, prizes: [0, 0, 0, 0, 0] })); // 1등이 없던 회차
   });
 });
 
@@ -52,6 +64,36 @@ describe("동행복권 응답 해석", () => {
   it("문자열 숫자도 받는다", () => {
     const raw = { ltEpsd: "1252", ltRflYmd: 20261128, tm1WnNo: "9", tm2WnNo: "19", tm3WnNo: "23", tm4WnNo: "28", tm5WnNo: "33", tm6WnNo: "44", bnsWnNo: "43" };
     assert.deepEqual(parseApiDraw(raw), SAMPLE_DRAWS[5]);
+  });
+
+  it("1~5등 한 게임 당첨금을 함께 읽는다", () => {
+    const raw = {
+      ltEpsd: "1252",
+      ltRflYmd: "20261128",
+      tm1WnNo: 9,
+      tm2WnNo: 19,
+      tm3WnNo: 23,
+      tm4WnNo: 28,
+      tm5WnNo: 33,
+      tm6WnNo: 44,
+      bnsWnNo: 43,
+      rnk1WnAmt: 1759099758,
+      rnk2WnAmt: "55844437",
+      rnk3WnAmt: 1266451,
+      rnk4WnAmt: 50000,
+      rnk5WnAmt: 5000,
+      rnk1SumWnAmt: 28145596128,
+    };
+    assert.deepEqual(parseApiDraw(raw), { ...SAMPLE_DRAWS[5], prizes: [1759099758, 55844437, 1266451, 50000, 5000] });
+  });
+
+  it("당첨금이 빠지거나 이상하면 금액만 빼고 회차는 쓴다", () => {
+    const raw = apiItem(1252);
+    for (const broken of [{ rnk3WnAmt: undefined }, { rnk3WnAmt: null }, { rnk3WnAmt: "" }, { rnk3WnAmt: "<b>" }, { rnk3WnAmt: -1 }, { rnk3WnAmt: 1.5 }]) {
+      const draw = parseApiDraw({ ...raw, ...broken });
+      assert.ok(draw, JSON.stringify(broken));
+      assert.equal("prizes" in draw, false, JSON.stringify(broken));
+    }
   });
 
   it("빠지거나 이상한 값이 있으면 null 이다", () => {
@@ -72,9 +114,22 @@ describe("회차 합치기와 기준 회차 고르기", () => {
   });
 
   it("합친 결과는 원본과 따로 논다", () => {
-    const merged = mergeDraws(SAMPLE_DRAWS);
+    const withPrizes = { ...SAMPLE_DRAWS[0], prizes: [1, 2, 3, 4, 5] };
+    const merged = mergeDraws([withPrizes]);
     merged[0].numbers.push(99);
+    merged[0].prizes?.push(6);
     assert.equal(SAMPLE_DRAWS[0].numbers.length, 6);
+    assert.equal(withPrizes.prizes.length, 5);
+  });
+
+  it("금액 없는 같은 회차가 뒤에 와도 앞의 당첨금은 남긴다", () => {
+    const priced = { ...SAMPLE_DRAWS[5], prizes: [1, 2, 3, 4, 5] };
+    assert.deepEqual(mergeDraws([priced], [SAMPLE_DRAWS[5]])[0].prizes, [1, 2, 3, 4, 5]);
+    // 뒤 항목에 금액이 있으면 뒤 금액이 이긴다.
+    assert.deepEqual(mergeDraws([priced], [{ ...SAMPLE_DRAWS[5], prizes: [9, 9, 9, 9, 9] }])[0].prizes, [9, 9, 9, 9, 9]);
+    // 번호가 달라졌으면 옛 금액은 버린다.
+    const changed = { ...SAMPLE_DRAWS[5], bonus: 1 };
+    assert.equal("prizes" in mergeDraws([priced], [changed])[0], false);
   });
 
   it("가장 최근의 연속된 6회차를 고른다", () => {
@@ -161,6 +216,35 @@ describe("새 회차 받기", () => {
         })
     );
     await assert.rejects(fetchNewerDraws(1252, { fetchImpl, timeoutMs: 20 }), /aborted/);
+  });
+});
+
+describe("지난 회차 받기 (저장한 번호 결과 확인용)", () => {
+  it("그 회차 앞뒤를 당첨금과 함께 받는다", async () => {
+    const { fetchImpl, calls } = fakeLotteryFetch(1253);
+    const draws = await fetchDrawsAround(1200, { fetchImpl });
+    assert.deepEqual(draws.map((draw) => draw.round), [1195, 1196, 1197, 1198, 1199, 1200, 1201, 1202, 1203, 1204]);
+    assert.deepEqual(draws.find((draw) => draw.round === 1200)?.prizes, [2000001200, 50001200, 1501200, 50000, 5000]);
+    assert.deepEqual(calls, ["?srchDir=center&srchLtEpsd=1200"]);
+  });
+
+  it("아직 추첨 전인 회차면 빈 목록이다", async () => {
+    const { fetchImpl } = fakeLotteryFetch(1253);
+    assert.deepEqual(await fetchDrawsAround(1254, { fetchImpl }), []);
+  });
+
+  it("회차가 잘못되면 묻지 않고 오류를 낸다", async () => {
+    const { fetchImpl, calls } = fakeLotteryFetch(1253);
+    await assert.rejects(fetchDrawsAround(0, { fetchImpl }), RangeError);
+    await assert.rejects(fetchDrawsAround(1.5, { fetchImpl }), RangeError);
+    assert.equal(calls.length, 0);
+  });
+
+  it("회차 번호로 추첨일(토요일)을 안다", () => {
+    assert.equal(drawDateOf(1), "2002-12-07");
+    assert.equal(drawDateOf(1252), "2026-11-28");
+    assert.equal(drawDateOf(1254), "2026-12-12");
+    for (const draw of SAMPLE_DRAWS) assert.equal(drawDateOf(draw.round), draw.date);
   });
 });
 

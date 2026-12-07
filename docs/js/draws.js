@@ -12,6 +12,8 @@ export const API_URL = "https://www.dhlottery.co.kr/lt645/selectPstLt645InfoNew.
 export const API_PAGE_SIZE = 10;
 /** 화면에 보여 주고 저장해 두는 최근 회차 수 (규칙의 기준 회차 수보다 크거나 같아야 한다) */
 export const RECENT_DRAW_COUNT = 10;
+/** 당첨 등수 수 (1~5등) */
+export const PRIZE_RANKS = 5;
 
 const REQUEST_TIMEOUT_MS = 8000;
 const MAX_PAGES = 30;
@@ -20,13 +22,21 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const FIRST_DRAW_UTC_MS = Date.UTC(2002, 11, 7, 12, 0);
 
 /**
- * @typedef {{ round: number, date: string, numbers: number[], bonus: number }} Draw
- *   round: 회차, date: 추첨일(YYYY-MM-DD), numbers: 당첨번호 6개(오름차순), bonus: 보너스 번호
+ * @typedef {{ round: number, date: string, numbers: number[], bonus: number, prizes?: number[] }} Draw
+ *   round: 회차, date: 추첨일(YYYY-MM-DD), numbers: 당첨번호 6개(오름차순), bonus: 보너스 번호,
+ *   prizes: 1~5등 한 게임 당첨금(원). 동행복권 응답에 금액이 없으면 빠진다
  * @typedef {{ fetchImpl?: typeof fetch, timeoutMs?: number, maxPages?: number }} RequestOptions
  */
 
 /** @param {unknown} n */
 const isLottoNumber = (n) => typeof n === "number" && Number.isInteger(n) && n >= NUMBER_MIN && n <= NUMBER_MAX;
+
+/**
+ * @param {unknown} value
+ * @returns {value is number[]}
+ */
+const isPrizeList = (value) =>
+  Array.isArray(value) && value.length === PRIZE_RANKS && value.every((won) => Number.isSafeInteger(won) && won >= 0);
 
 /** @param {string} text YYYY-MM-DD */
 function isRealDate(text) {
@@ -41,12 +51,13 @@ function isRealDate(text) {
  */
 export function isValidDraw(value) {
   if (value === null || typeof value !== "object") return false;
-  const { round, date, numbers, bonus } = /** @type {Record<string, unknown>} */ (value);
+  const { round, date, numbers, bonus, prizes } = /** @type {Record<string, unknown>} */ (value);
   if (typeof round !== "number" || !Number.isInteger(round) || round < 1) return false;
   if (typeof date !== "string" || !isRealDate(date)) return false;
   if (!Array.isArray(numbers) || numbers.length !== NUMBERS_PER_GAME) return false;
   if (!numbers.every(isLottoNumber)) return false;
   if (numbers.some((n, i) => i > 0 && numbers[i - 1] >= n)) return false; // 오름차순 + 중복 없음
+  if (prizes !== undefined && !isPrizeList(prizes)) return false;
   return isLottoNumber(bonus) && !numbers.includes(bonus);
 }
 
@@ -60,6 +71,7 @@ export function parseApiDraw(raw) {
   const item = /** @type {Record<string, unknown>} */ (raw);
   const ymd = String(item.ltRflYmd ?? "");
   if (!/^\d{8}$/.test(ymd)) return null;
+  /** @type {Draw} */
   const draw = {
     round: Number(item.ltEpsd),
     date: `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`,
@@ -68,11 +80,35 @@ export function parseApiDraw(raw) {
       .sort((a, b) => a - b),
     bonus: Number(item.bnsWnNo),
   };
+  // 금액이 없거나 이상하면 금액만 빼고 회차는 쓴다.
+  const prizes = [item.rnk1WnAmt, item.rnk2WnAmt, item.rnk3WnAmt, item.rnk4WnAmt, item.rnk5WnAmt].map((won) =>
+    won === null || won === undefined || won === "" ? NaN : Number(won),
+  );
+  if (isPrizeList(prizes)) draw.prizes = prizes;
   return isValidDraw(draw) ? draw : null;
 }
 
 /**
+ * @param {Draw} draw
+ * @param {number[] | undefined} prizes
+ * @returns {Draw}
+ */
+function copyDraw(draw, prizes) {
+  /** @type {Draw} */
+  const copy = { round: draw.round, date: draw.date, numbers: [...draw.numbers], bonus: draw.bonus };
+  if (prizes) copy.prizes = [...prizes];
+  return copy;
+}
+
+/**
+ * @param {Draw} a
+ * @param {Draw} b
+ */
+const sameResult = (a, b) => a.bonus === b.bonus && a.numbers.every((n, i) => n === b.numbers[i]);
+
+/**
  * 여러 목록을 회차 기준으로 합친다. 형식이 틀린 항목은 버리고, 같은 회차는 뒤 목록이 이긴다.
+ * 다만 뒤 항목에 금액이 없고 앞 항목과 번호가 같으면 앞 항목의 금액은 남긴다.
  * @param {...unknown} lists
  * @returns {Draw[]} 회차 오름차순
  */
@@ -82,9 +118,10 @@ export function mergeDraws(...lists) {
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (const item of list) {
-      if (isValidDraw(item)) {
-        byRound.set(item.round, { round: item.round, date: item.date, numbers: [...item.numbers], bonus: item.bonus });
-      }
+      if (!isValidDraw(item)) continue;
+      const kept = byRound.get(item.round);
+      const prizes = item.prizes ?? (kept && sameResult(kept, item) ? kept.prizes : undefined);
+      byRound.set(item.round, copyDraw(item, prizes));
     }
   }
   return [...byRound.values()].sort((a, b) => a.round - b.round);
@@ -125,6 +162,15 @@ export function latestBasis(draws, count = BASIS_DRAW_COUNT) {
  */
 export function estimateLatestRound(now = new Date()) {
   return Math.max(1, Math.floor((now.getTime() - FIRST_DRAW_UTC_MS) / WEEK_MS) + 1);
+}
+
+/**
+ * round 회 추첨일 (1회 2002-12-07부터 매주 토요일).
+ * @param {number} round
+ * @returns {string} YYYY-MM-DD
+ */
+export function drawDateOf(round) {
+  return new Date(Date.UTC(2002, 11, 7) + (round - 1) * WEEK_MS).toISOString().slice(0, 10);
 }
 
 /**
@@ -184,6 +230,17 @@ export async function fetchNewerDraws(afterRound, options = {}) {
 }
 
 /**
+ * round 회 앞뒤 회차를 받는다 (동행복권 기준 round-5 ~ round+4, 최대 10회차).
+ * @param {number} round
+ * @param {RequestOptions} [options]
+ * @returns {Promise<Draw[]>} 회차 오름차순. 아직 추첨 전인 회차면 빈 배열
+ */
+export async function fetchDrawsAround(round, options = {}) {
+  if (!Number.isInteger(round) || round < 1) throw new RangeError(`회차가 잘못됐습니다: ${round}`);
+  return requestDraws({ srchDir: "center", srchLtEpsd: String(round) }, options);
+}
+
+/**
  * 저장된 회차가 하나도 없을 때 최신 회차들을 처음부터 받는다.
  * 날짜로 어림한 회차 근처를 받은 뒤, 그 뒤 회차가 더 있으면 이어서 받는다.
  * @param {RequestOptions & { now?: Date }} [options]
@@ -194,7 +251,7 @@ export async function fetchLatestDraws(options = {}) {
   // 토요일 밤 추첨 직후에는 어림한 회차가 아직 안 올라왔을 수 있어 앞 회차도 시도한다.
   for (const round of [estimate, estimate - 1, estimate - 2]) {
     if (round < 1) break;
-    const around = await requestDraws({ srchDir: "center", srchLtEpsd: String(round) }, options);
+    const around = await fetchDrawsAround(round, options);
     if (around.length === 0) continue;
     const newer = await fetchNewerDraws(around[around.length - 1].round, options);
     return mergeDraws(around, newer);

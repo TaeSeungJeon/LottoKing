@@ -41,6 +41,11 @@ export function apiItem(round) {
     tm5WnNo: base + 10,
     tm6WnNo: base + 13,
     bnsWnNo: base + 1,
+    rnk1WnAmt: 2000000000 + round,
+    rnk2WnAmt: 50000000 + round,
+    rnk3WnAmt: 1500000 + round,
+    rnk4WnAmt: 50000,
+    rnk5WnAmt: 5000,
   };
 }
 

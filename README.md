@@ -1,8 +1,8 @@
-# LottoToy
+# LottoKing
 
 커닝시티 출신 올럭 도적이 만들어 행운이 가득 들어있는 생성기 입니다.
 
-**열기: https://taeseungjeon.github.io/LottoToy/**
+**열기: https://taeseungjeon.github.io/LottoKing/**
 
 휴대폰 브라우저 메뉴의 "홈 화면에 추가"를 누르면 앱처럼 쓸 수 있습니다.
 
